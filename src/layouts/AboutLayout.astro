@@ -262,13 +262,6 @@ const { frontmatter } = Astro.props;
             location.hostname === "localhost"
               ? "http://localhost:8787"
               : "https://api.kon-carol.xyz";
-          // 本地 GitLab 贡献数据：由内网脚本聚合后推送到公开 GitHub 仓库，
-          // 浏览器可直接读取该 raw 文件（CORS: *），无需后端参与。
-          const GITLAB_CALENDAR_URL =
-            "https://raw.githubusercontent.com/Carolier2003/gitlab-heatmap/main/data/calendar.json";
-          // Codeup 贡献数据：同上，由定时脚本聚合后推送到公开 GitHub 仓库。
-          const CODEUP_CALENDAR_URL =
-            "https://raw.githubusercontent.com/Carolier2003/codeup-heatmap/main/data/calendar.json";
           const months = [
             "Jan",
             "Feb",
@@ -661,61 +654,80 @@ const { frontmatter } = Astro.props;
               if (response.ok) {
                 const result = await response.json();
                 if (result.success && result.data && result.data.weeks) {
-                  // 并行合并外部日历来源（GitLab、Codeup），任一失败不影响其他来源和主数据
-                  const extraSources = [
-                    {
-                      url: GITLAB_CALENDAR_URL,
-                      dayKey: "gitlabCount",
-                      totalKey: "gitlabTotal",
-                    },
-                    {
-                      url: CODEUP_CALENDAR_URL,
-                      dayKey: "codeupCount",
-                      totalKey: "codeupTotal",
-                    },
-                  ];
-                  const extraResults = await Promise.allSettled(
-                    extraSources.map(async src => {
-                      const res = await fetch(src.url);
-                      if (!res.ok) return null;
-                      return res.json();
-                    })
-                  );
-                  extraResults.forEach((settled, idx) => {
-                    if (
-                      settled.status !== "fulfilled" ||
-                      !settled.value ||
-                      typeof settled.value !== "object" ||
-                      Array.isArray(settled.value)
-                    ) {
-                      return;
-                    }
-                    const calendar = settled.value;
-                    const { dayKey, totalKey } = extraSources[idx];
-                    let sourceTotal = 0;
-                    for (const week of result.data.weeks) {
-                      for (const day of week) {
-                        const raw = Object.prototype.hasOwnProperty.call(
-                          calendar,
-                          day.date
-                        )
-                          ? Number(calendar[day.date])
-                          : 0;
-                        const c = Number.isFinite(raw) && raw > 0 ? raw : 0;
-                        if (c > 0) {
-                          day[dayKey] = c;
-                          day.count += c;
-                          day.level = Math.max(
-                            day.level || 0,
-                            levelForCount(day.count)
-                          );
-                          sourceTotal += c;
-                        }
+                  // 通过 Worker 接口合并外部日历来源（GitLab、Codeup），接口或单来源失败均不影响主数据
+                  let calendars = null;
+                  try {
+                    const calRes = await fetch(
+                      `${API_BASE}/api/contributions/calendars`
+                    );
+                    if (calRes.ok) {
+                      const calJson = await calRes.json();
+                      if (
+                        calJson &&
+                        calJson.success &&
+                        calJson.data &&
+                        typeof calJson.data === "object" &&
+                        !Array.isArray(calJson.data)
+                      ) {
+                        calendars = calJson.data;
                       }
                     }
-                    result.data[totalKey] = sourceTotal;
-                    result.data.total += sourceTotal;
-                  });
+                  } catch (e) {
+                    // 外部日历获取失败时静默降级，仅展示主接口数据
+                  }
+
+                  if (calendars) {
+                    const extraSources = [
+                      {
+                        key: "gitlab",
+                        dayKey: "gitlabCount",
+                        totalKey: "gitlabTotal",
+                      },
+                      {
+                        key: "codeup",
+                        dayKey: "codeupCount",
+                        totalKey: "codeupTotal",
+                      },
+                    ];
+                    extraSources.forEach(({ key, dayKey, totalKey }) => {
+                      const calendar = Object.prototype.hasOwnProperty.call(
+                        calendars,
+                        key
+                      )
+                        ? calendars[key]
+                        : null;
+                      if (
+                        !calendar ||
+                        typeof calendar !== "object" ||
+                        Array.isArray(calendar)
+                      ) {
+                        return;
+                      }
+                      let sourceTotal = 0;
+                      for (const week of result.data.weeks) {
+                        for (const day of week) {
+                          const raw = Object.prototype.hasOwnProperty.call(
+                            calendar,
+                            day.date
+                          )
+                            ? Number(calendar[day.date])
+                            : 0;
+                          const c = Number.isFinite(raw) && raw > 0 ? raw : 0;
+                          if (c > 0) {
+                            day[dayKey] = c;
+                            day.count += c;
+                            day.level = Math.max(
+                              day.level || 0,
+                              levelForCount(day.count)
+                            );
+                            sourceTotal += c;
+                          }
+                        }
+                      }
+                      result.data[totalKey] = sourceTotal;
+                      result.data.total += sourceTotal;
+                    });
+                  }
 
                   // Check if data changed (compare total or last date)
                   let dataChanged = true;
