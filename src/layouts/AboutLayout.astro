@@ -184,6 +184,12 @@ const { frontmatter } = Astro.props;
               style="display: none;"
               >GitLab: <strong id="contrib-gitlab">0</strong></span
             >
+            <span
+              id="contrib-codeup-stat"
+              class="hidden sm:inline"
+              style="display: none;"
+              >Codeup: <strong id="contrib-codeup">0</strong></span
+            >
           </div>
           <!-- SVG Heatmap -->
           <div class="heatmap-scroll-container">
@@ -224,6 +230,13 @@ const { frontmatter } = Astro.props;
             >
               GitLab
             </button>
+            <button
+              type="button"
+              class="contrib-filter-btn"
+              data-source="codeup"
+            >
+              Codeup
+            </button>
           </div>
           <!-- Legend (动态渲染以适配主题) -->
           <div
@@ -253,6 +266,9 @@ const { frontmatter } = Astro.props;
           // 浏览器可直接读取该 raw 文件（CORS: *），无需后端参与。
           const GITLAB_CALENDAR_URL =
             "https://raw.githubusercontent.com/Carolier2003/gitlab-heatmap/main/data/calendar.json";
+          // Codeup 贡献数据：同上，由定时脚本聚合后推送到公开 GitHub 仓库。
+          const CODEUP_CALENDAR_URL =
+            "https://raw.githubusercontent.com/Carolier2003/codeup-heatmap/main/data/calendar.json";
           const months = [
             "Jan",
             "Feb",
@@ -287,11 +303,16 @@ const { frontmatter } = Astro.props;
               light: ["#ebedf0", "#fdd8b5", "#fdac5c", "#fc8014", "#c65b0a"],
               dark: ["#2d333b", "#5c2e0a", "#99500f", "#e0741a", "#fc9d4f"],
             },
+            codeup: {
+              light: ["#ebedf0", "#ddd6fe", "#a78bfa", "#7c3aed", "#5b21b6"],
+              dark: ["#2d333b", "#3b1d6e", "#5b21b6", "#7c3aed", "#a78bfa"],
+            },
           };
           const SOURCE_LABELS = {
             github: "GitHub",
             gitcode: "GitCode",
             gitlab: "GitLab",
+            codeup: "Codeup",
           };
 
           // 当前选中的来源（single-select）；缓存上一次的数据用于纯前端切换
@@ -302,6 +323,7 @@ const { frontmatter } = Astro.props;
             if (source === "github") return day.githubCount || 0;
             if (source === "gitcode") return day.gitcodeCount || 0;
             if (source === "gitlab") return day.gitlabCount || 0;
+            if (source === "codeup") return day.codeupCount || 0;
             return day.count || 0;
           }
 
@@ -309,11 +331,12 @@ const { frontmatter } = Astro.props;
             if (source === "github") return data.githubTotal || 0;
             if (source === "gitcode") return data.gitcodeTotal || 0;
             if (source === "gitlab") return data.gitlabTotal || 0;
+            if (source === "codeup") return data.codeupTotal || 0;
             return data.total || 0;
           }
 
           function getColor(level, isDark, source) {
-            if (source && source !== "all") {
+            if (source && source !== "all" && SOURCE_COLORS[source]) {
               const pal = SOURCE_COLORS[source][isDark ? "dark" : "light"];
               return pal[level] || pal[0];
             }
@@ -337,7 +360,7 @@ const { frontmatter } = Astro.props;
             return colors[level] || "#ebedf0";
           }
 
-          // 合并 GitLab 后按当日总贡献估算色阶，确保含 GitLab 的日期正确着色
+          // 合并外部来源（GitLab、Codeup）后按当日总贡献估算色阶，确保对应日期正确着色
           function levelForCount(count) {
             if (count <= 0) return 0;
             if (count <= 2) return 1;
@@ -373,12 +396,15 @@ const { frontmatter } = Astro.props;
               const githubCount = day.githubCount || 0;
               const gitcodeCount = day.gitcodeCount || 0;
               const gitlabCount = day.gitlabCount || 0;
+              const codeupCount = day.codeupCount || 0;
               if (githubCount > 0)
                 sourcesHtml += `<span>GitHub: ${githubCount}</span>`;
               if (gitcodeCount > 0)
                 sourcesHtml += `<span>GitCode: ${gitcodeCount}</span>`;
               if (gitlabCount > 0)
                 sourcesHtml += `<span>GitLab: ${gitlabCount}</span>`;
+              if (codeupCount > 0)
+                sourcesHtml += `<span>Codeup: ${codeupCount}</span>`;
             }
             document.getElementById("tooltip-sources").innerHTML = sourcesHtml;
             document.getElementById("tooltip-date").textContent = formatDate(
@@ -450,6 +476,7 @@ const { frontmatter } = Astro.props;
               github: totalFor(lastData, "github") > 0,
               gitcode: totalFor(lastData, "gitcode") > 0,
               gitlab: totalFor(lastData, "gitlab") > 0,
+              codeup: totalFor(lastData, "codeup") > 0,
             };
             if (!avail[activeSource]) activeSource = "all";
             document
@@ -493,12 +520,17 @@ const { frontmatter } = Astro.props;
             document.getElementById("contrib-gitlab").textContent = (
               data.gitlabTotal || 0
             ).toLocaleString();
+            document.getElementById("contrib-codeup").textContent = (
+              data.codeupTotal || 0
+            ).toLocaleString();
             document.getElementById("contrib-github-stat").style.display =
               showBreakdown ? "" : "none";
             document.getElementById("contrib-gitcode-stat").style.display =
               showBreakdown ? "" : "none";
             document.getElementById("contrib-gitlab-stat").style.display =
               showBreakdown && (data.gitlabTotal || 0) > 0 ? "" : "none";
+            document.getElementById("contrib-codeup-stat").style.display =
+              showBreakdown && (data.codeupTotal || 0) > 0 ? "" : "none";
 
             // 渲染图例（按当前来源配色）
             renderLegend(source);
@@ -629,32 +661,61 @@ const { frontmatter } = Astro.props;
               if (response.ok) {
                 const result = await response.json();
                 if (result.success && result.data && result.data.weeks) {
-                  // 合并本地 GitLab 贡献（公开 GitHub 仓库托管，浏览器可直接获取）
-                  try {
-                    const glRes = await fetch(GITLAB_CALENDAR_URL);
-                    if (glRes.ok) {
-                      const gitlab = await glRes.json();
-                      let gitlabTotal = 0;
-                      for (const week of result.data.weeks) {
-                        for (const day of week) {
-                          const g = gitlab[day.date] || 0;
-                          if (g > 0) {
-                            day.gitlabCount = g;
-                            day.count += g;
-                            day.level = Math.max(
-                              day.level,
-                              levelForCount(day.count)
-                            );
-                            gitlabTotal += g;
-                          }
+                  // 并行合并外部日历来源（GitLab、Codeup），任一失败不影响其他来源和主数据
+                  const extraSources = [
+                    {
+                      url: GITLAB_CALENDAR_URL,
+                      dayKey: "gitlabCount",
+                      totalKey: "gitlabTotal",
+                    },
+                    {
+                      url: CODEUP_CALENDAR_URL,
+                      dayKey: "codeupCount",
+                      totalKey: "codeupTotal",
+                    },
+                  ];
+                  const extraResults = await Promise.allSettled(
+                    extraSources.map(async src => {
+                      const res = await fetch(src.url);
+                      if (!res.ok) return null;
+                      return res.json();
+                    })
+                  );
+                  extraResults.forEach((settled, idx) => {
+                    if (
+                      settled.status !== "fulfilled" ||
+                      !settled.value ||
+                      typeof settled.value !== "object" ||
+                      Array.isArray(settled.value)
+                    ) {
+                      return;
+                    }
+                    const calendar = settled.value;
+                    const { dayKey, totalKey } = extraSources[idx];
+                    let sourceTotal = 0;
+                    for (const week of result.data.weeks) {
+                      for (const day of week) {
+                        const raw = Object.prototype.hasOwnProperty.call(
+                          calendar,
+                          day.date
+                        )
+                          ? Number(calendar[day.date])
+                          : 0;
+                        const c = Number.isFinite(raw) && raw > 0 ? raw : 0;
+                        if (c > 0) {
+                          day[dayKey] = c;
+                          day.count += c;
+                          day.level = Math.max(
+                            day.level || 0,
+                            levelForCount(day.count)
+                          );
+                          sourceTotal += c;
                         }
                       }
-                      result.data.gitlabTotal = gitlabTotal;
-                      result.data.total += gitlabTotal;
                     }
-                  } catch (e) {
-                    // GitLab 为可选来源，拉取失败不影响其它来源
-                  }
+                    result.data[totalKey] = sourceTotal;
+                    result.data.total += sourceTotal;
+                  });
 
                   // Check if data changed (compare total or last date)
                   let dataChanged = true;
@@ -668,6 +729,10 @@ const { frontmatter } = Astro.props;
                           ?.date;
                       dataChanged =
                         oldData.total !== result.data.total ||
+                        (oldData.gitlabTotal || 0) !==
+                          (result.data.gitlabTotal || 0) ||
+                        (oldData.codeupTotal || 0) !==
+                          (result.data.codeupTotal || 0) ||
                         oldLastDate !== newLastDate ||
                         oldData.weeks.length !== result.data.weeks.length;
                     } catch (e) {
@@ -746,6 +811,8 @@ const { frontmatter } = Astro.props;
                   count,
                   githubCount: count,
                   gitcodeCount: 0,
+                  gitlabCount: 0,
+                  codeupCount: 0,
                   level,
                 });
               }
@@ -757,6 +824,8 @@ const { frontmatter } = Astro.props;
               total,
               githubTotal: total,
               gitcodeTotal: 0,
+              gitlabTotal: 0,
+              codeupTotal: 0,
             });
           }
 
@@ -833,6 +902,10 @@ const { frontmatter } = Astro.props;
 
     .contrib-filter-btn.active[data-source="gitlab"] {
       background: #fc6d26;
+    }
+
+    .contrib-filter-btn.active[data-source="codeup"] {
+      background: #8b5cf6;
     }
 
     .contrib-filter-btn[hidden] {
