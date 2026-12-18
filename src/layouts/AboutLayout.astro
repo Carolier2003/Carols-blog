@@ -195,7 +195,7 @@ const { frontmatter } = Astro.props;
           <div class="heatmap-scroll-container">
             <svg
               id="contrib-svg"
-              viewBox="0 0 740 121"
+              viewBox="0 0 703 121"
               preserveAspectRatio="xMidYMid meet"
             >
               <!-- Month labels and cells will be inserted here -->
@@ -531,6 +531,13 @@ const { frontmatter } = Astro.props;
             const svg = document.getElementById("contrib-svg");
             svg.innerHTML = "";
 
+            // 按实际周数动态计算 viewBox 宽度，保证左右留白对称、热力图严格居中
+            const padX = 15;
+            const weekCount = data.weeks.length;
+            const gridWidth =
+              weekCount > 0 ? weekCount * (cellSize + cellGap) - cellGap : 0;
+            svg.setAttribute("viewBox", `0 0 ${gridWidth + padX * 2} 121`);
+
             // Month labels - 根据实际周数据生成
             const monthLabels = [];
             let currentMonth = null;
@@ -577,7 +584,7 @@ const { frontmatter } = Astro.props;
                 "http://www.w3.org/2000/svg",
                 "text"
               );
-              text.setAttribute("x", 15 + weekIndex * (cellSize + cellGap));
+              text.setAttribute("x", padX + weekIndex * (cellSize + cellGap));
               text.setAttribute("y", 15);
               text.setAttribute("font-size", 10);
               text.setAttribute("fill", "currentColor");
@@ -595,7 +602,7 @@ const { frontmatter } = Astro.props;
                 );
                 const c = countFor(day, source);
                 const lvl = source === "all" ? day.level : levelForCount(c);
-                rect.setAttribute("x", 15 + weekIndex * (cellSize + cellGap));
+                rect.setAttribute("x", padX + weekIndex * (cellSize + cellGap));
                 rect.setAttribute("y", 25 + dayIndex * (cellSize + cellGap));
                 rect.setAttribute("width", cellSize);
                 rect.setAttribute("height", cellSize);
@@ -975,6 +982,7 @@ const { frontmatter } = Astro.props;
     /* Skeleton Grid Styles */
     .skeleton-grid {
       display: flex;
+      justify-content: center;
       gap: 3px;
       padding: 25px 15px 10px;
       width: 100%;
